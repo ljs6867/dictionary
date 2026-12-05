@@ -10,74 +10,102 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="용어사전">
-  <style>
-    body { font-family: sans-serif; max-width: 640px; margin: auto; padding: 16px; color: #222; }
-    h1 { font-size: 22px; }
-    input, textarea { width: 100%; box-sizing: border-box; padding: 10px; margin: 4px 0; font-size: 16px;
-                      border: 1px solid #ccc; border-radius: 6px; }
-    textarea { min-height: 100px; resize: vertical; }
-
-    /* 검색창(넓게) + [조회] 버튼(오른쪽) */
-    .searchbar { display: flex; gap: 6px; align-items: center; }
-    .searchbar input { flex: 1; margin: 0; }
-    #btnFind { flex: 0 0 auto; padding: 11px 18px; font-size: 15px; border: none; border-radius: 6px;
-               color: #fff; background: #4a6fa5; cursor: pointer; }
-
-    /* 저장·삭제·새로 버튼 3개를 한 줄에 나란히 */
-    .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0 4px; }
-    .buttons button { padding: 12px 0; font-size: 15px; border: none; border-radius: 6px; color: #fff; cursor: pointer; }
-    #btnSave   { background: #1f2a44; }
-    #btnDelete { background: #c0392b; }
-    #btnNew    { background: #888; }
-    #btnDelete:disabled { background: #e0b4ae; cursor: default; }
-
-    /* 지금 무엇을 하고 있는지 알려주는 안내줄 */
-    #status { font-size: 14px; color: #555; min-height: 20px; margin: 4px 0 12px; }
-    #status.editing { color: #1f2a44; font-weight: bold; }
-
-    hr { border: none; border-top: 1px solid #eee; margin: 16px 0; }
-    #count { font-size: 13px; color: #888; }
-
-    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 8px 0; cursor: pointer; }
-    .card:active { background: #f3f5f9; }
-    .card.selected { border: 2px solid #1f2a44; background: #f3f5f9; }
-    .card p { margin: 6px 0 0; white-space: pre-wrap; }
-  </style>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <h1>나의 용어사전</h1>
 
-  <!-- 검색 영역: 검색창 + [조회] 버튼 -->
-  <div class="searchbar">
-    <input id="search" placeholder="용어 또는 정의 검색…" enterkeyhint="search">
-    <button id="btnFind" onclick="findTerm()">조회</button>
+  <!-- 탭 메뉴 -->
+  <div class="tabs">
+    <button id="tabBtn-list" class="active" onclick="showTab('list')">용어 목록</button>
+    <button id="tabBtn-edit" onclick="showTab('edit')">상세 · 입력</button>
   </div>
 
-  <hr>
+  <!-- ═════════ 탭 1: 용어 목록 ═════════ -->
+  <section id="tab-list" class="tab active">
+    <div class="searchbar">
+      <input id="search" placeholder="용어, 정의, 작가 등 검색…" enterkeyhint="search">
+      <button id="btnFind" class="btn" onclick="findTerm()">조회</button>
+    </div>
 
-  <!-- 입력 / 수정 영역 -->
-  <input id="term" placeholder="용어">
-  <textarea id="def" placeholder="정의"></textarea>
+    <div class="listbar">
+      <span id="count"></span>
+      <div class="tools">
+        <button id="btnAdd"    class="btn" onclick="newTerm()">＋ 새 용어</button>
+        <button id="btnExport" class="btn" onclick="exportData()">내보내기</button>
+        <button id="btnImport" class="btn" onclick="document.getElementById('importFile').click()">가져오기</button>
+      </div>
+      <!-- 가져오기용 파일 선택 창 (화면에는 안 보임) -->
+      <input type="file" id="importFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">
+    </div>
 
-  <div class="buttons">
-    <button id="btnSave"   onclick="saveTerm()">저장</button>
-    <button id="btnDelete" onclick="deleteTerm()" disabled>삭제</button>
-    <button id="btnNew"    onclick="clearForm()">새로</button>
-  </div>
-  <div id="status">새 용어를 입력하고 [저장]을 누르세요.</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="term">용어</th>
+            <th class="def">정의</th>
+            <th class="act">상세</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+  </section>
 
-  <hr>
+  <!-- ═════════ 탭 2: 상세 · 입력 ═════════ -->
+  <section id="tab-edit" class="tab">
+    <div class="field">
+      <div class="head"><b>용어</b><span class="counter" id="cnt-term"></span></div>
+      <input id="term" maxlength="100" placeholder="용어">
+    </div>
 
-  <!-- 목록 영역 -->
-  <div id="count"></div>
-  <div id="list"></div>
+    <div class="field">
+      <div class="head"><b>정의</b><span class="counter" id="cnt-def"></span></div>
+      <textarea id="def" maxlength="400" rows="5" placeholder="뜻, 설명"></textarea>
+    </div>
+
+    <div class="field">
+      <div class="head"><b>쓰인 곳</b><span class="counter" id="cnt-usedIn"></span></div>
+      <textarea id="usedIn" maxlength="200" rows="3" placeholder="작품명, 장, 문장 등"></textarea>
+    </div>
+
+    <div class="field">
+      <div class="head"><b>작가</b><span class="counter" id="cnt-author"></span></div>
+      <input id="author" maxlength="50" placeholder="작가 이름">
+    </div>
+
+    <div class="field">
+      <div class="head"><b>비고</b><span class="counter" id="cnt-note"></span></div>
+      <textarea id="note" maxlength="400" rows="4" placeholder="메모, 참고 사항"></textarea>
+    </div>
+
+    <div class="buttons">
+      <button id="btnSave"   onclick="saveTerm()">저장</button>
+      <button id="btnDelete" onclick="deleteTerm()" disabled>삭제</button>
+      <button id="btnNew"    onclick="clearForm()">새로</button>
+    </div>
+    <div id="status">새 용어를 입력하고 [저장]을 누르세요.</div>
+  </section>
 
   <script>
+    // ───────── 입력 칸 목록 (칸을 더 늘리고 싶으면 여기와 위 HTML에 추가) ─────────
+    const FIELDS = [
+      { id: 'term',   label: '용어',    max: 100 },
+      { id: 'def',    label: '정의',    max: 400 },
+      { id: 'usedIn', label: '쓰인 곳', max: 200 },
+      { id: 'author', label: '작가',    max: 50  },
+      { id: 'note',   label: '비고',    max: 400 }
+    ];
+
     // ───────── 데이터 불러오기 ─────────
     let terms = JSON.parse(localStorage.getItem('terms') || '[]');
 
-    // 예전 버전에서 입력한 용어에는 번호(id)가 없으므로 붙여 준다
-    terms.forEach((t, i) => { if (!t.id) t.id = (t.created || Date.now()) + '-' + i; });
+    // 예전 버전에서 입력한 용어에는 번호(id)나 새 칸이 없으므로 채워 준다
+    terms.forEach((t, i) => {
+      if (!t.id) t.id = (t.created || Date.now()) + '-' + i;
+      FIELDS.forEach(f => { if (t[f.id] === undefined) t[f.id] = ''; });
+    });
     save();
 
     // 지금 수정 중인 용어의 번호 (없으면 null = 새로 입력 중)
@@ -87,8 +115,407 @@
 
     // 화면에 글자를 안전하게 표시 (< > 같은 기호가 들어가도 깨지지 않게)
     function escapeHtml(s) {
-      return String(s).replace(/[&<>"']/g, c =>
+      return String(s || '').replace(/[&<>"']/g, c =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    // ───────── 탭 전환 ─────────
+    function showTab(name) {
+      ['list', 'edit'].forEach(n => {
+        document.getElementById('tab-' + n).classList.toggle('active', n === name);
+        document.getElementById('tabBtn-' + n).classList.toggle('active', n === name);
+      });
+      if (name === 'list') render();
+      window.scrollTo({ top: 0 });
+    }
+
+    // ───────── 탭 1: 목록 ─────────
+
+    // 검색어가 어느 칸에든 들어 있는지
+    function matches(t, q) {
+      if (!q) return true;
+      return FIELDS.some(f => (t[f.id] || '').includes(q));
+    }
+
+    // [조회] 검색창의 글자로 목록 걸러 보기
+    function findTerm() {
+      document.getElementById('search').blur();   // 폰에서 키보드 내리기
+      render();
+    }
+
+    // 표 그리기
+    function render() {
+      const q = document.getElementById('search').value.trim();
+      const shown = terms
+        .filter(t => matches(t, q))
+        .sort((a, b) => a.term.localeCompare(b.term, 'ko'));
+
+      document.getElementById('count').textContent =
+        q ? `검색 결과 ${shown.length}개 / 전체 ${terms.length}개` : `전체 ${terms.length}개`;
+
+      const body = document.getElementById('tableBody');
+      if (shown.length === 0) {
+        body.innerHTML = `<tr><td colspan="3" class="empty">${q ? `'${escapeHtml(q)}'에 해당하는 용어가 없습니다.` : '아직 입력한 용어가 없습니다.'}</td></tr>`;
+        return;
+      }
+      body.innerHTML = shown.map((t, i) => `
+        <tr class="${t.id === editingId ? 'selected' : ''}">
+          <td class="term">${escapeHtml(t.term)}</td>
+          <td class="def"><div>${escapeHtml(t.def)}</div></td>
+          <td class="act"><button class="btnDetail" onclick="openDetail('${t.id}')">상세</button></td>
+        </tr>`).join('');
+    }
+
+    // [상세] 해당 용어를 두 번째 탭에 불러와 보여 주기
+    function openDetail(id) {
+      const t = terms.find(t => t.id === id);
+      if (!t) return;
+      editingId = id;
+      fillForm(t);
+      setStatus(`수정 중: '${t.term}' — 고친 뒤 [저장]을 누르세요.`);
+      showTab('edit');
+    }
+
+    // [＋ 새 용어] 빈 입력 화면으로 이동
+    function newTerm() {
+      clearForm();
+      showTab('edit');
+      document.getElementById('term').focus();
+    }
+
+    // ═════════ 엑셀(.xlsx) 내보내기 / 가져오기 ═════════
+    // 엑셀 파일은 사실 여러 개의 XML 문서를 ZIP으로 묶은 것이다.
+    // 별도 라이브러리 없이 직접 만들고 읽으므로 인터넷이 없어도 동작한다.
+
+    // ───────── 공통 도구: ZIP 만들기 ─────────
+    const CRC_TABLE = (() => {
+      const t = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        t[n] = c >>> 0;
+      }
+      return t;
+    })();
+    function crc32(u8) {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+    function makeZip(files) {           // files: [{ name, text }]
+      const enc = new TextEncoder();
+      const d = new Date();
+      const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+      const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+      const parts = [], central = [];
+      let offset = 0;
+      files.forEach(f => {
+        const name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+        const h = new DataView(new ArrayBuffer(30));
+        h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+        h.setUint16(8, 0, true); h.setUint16(10, dosTime, true); h.setUint16(12, dosDate, true);
+        h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true);
+        h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+        parts.push(new Uint8Array(h.buffer), name, data);
+
+        const c = new DataView(new ArrayBuffer(46));
+        c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+        c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dosTime, true);
+        c.setUint16(14, dosDate, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true);
+        c.setUint32(24, data.length, true); c.setUint16(28, name.length, true);
+        c.setUint32(42, offset, true);
+        central.push(new Uint8Array(c.buffer), name);
+        offset += 30 + name.length + data.length;
+      });
+      const cdSize = central.reduce((s, p) => s + p.length, 0);
+      const e = new DataView(new ArrayBuffer(22));
+      e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+      e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+      return new Blob([...parts, ...central, new Uint8Array(e.buffer)],
+        { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    }
+
+    // ───────── 공통 도구: ZIP 읽기 ─────────
+    function readZip(buf) {
+      const u8 = new Uint8Array(buf), dv = new DataView(buf), dec = new TextDecoder();
+      let eocd = -1;
+      for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+        if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+      }
+      if (eocd < 0) throw new Error('not zip');
+      const count = dv.getUint16(eocd + 10, true);
+      let p = dv.getUint32(eocd + 16, true);
+      const entries = {};
+      for (let i = 0; i < count; i++) {
+        if (dv.getUint32(p, true) !== 0x02014b50) break;
+        const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+        const n = dv.getUint16(p + 28, true), x = dv.getUint16(p + 30, true), cm = dv.getUint16(p + 32, true);
+        const local = dv.getUint32(p + 42, true);
+        const name = dec.decode(u8.subarray(p + 46, p + 46 + n));
+        entries[name] = { method, csize, local };
+        p += 46 + n + x + cm;
+      }
+      return {
+        has: name => !!entries[name],
+        async text(name) {
+          const e = entries[name];
+          if (!e) return null;
+          const start = e.local + 30 + dv.getUint16(e.local + 26, true) + dv.getUint16(e.local + 28, true);
+          let data = u8.subarray(start, start + e.csize);
+          if (e.method === 8) {
+            const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+            data = new Uint8Array(await new Response(stream).arrayBuffer());
+          } else if (e.method !== 0) throw new Error('unsupported');
+          return dec.decode(data);
+        }
+      };
+    }
+
+    // ───────── [내보내기] 엑셀 파일 만들기 ─────────
+    const COL_WIDTHS = { term: 18, def: 50, usedIn: 30, author: 12, note: 40 };
+
+    function xmlEsc(s) {
+      return String(s || '')
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function colName(i) { return String.fromCharCode(65 + i); }   // 0 → A, 1 → B …
+
+    function buildXlsx(list) {
+      const cell = (ref, text, style) => text
+        ? `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(text)}</t></is></c>`
+        : `<c r="${ref}" s="${style}"/>`;
+
+      const header = `<row r="1">${FIELDS.map((f, i) => cell(colName(i) + 1, f.label, 1)).join('')}</row>`;
+      const rows = list.map((t, r) =>
+        `<row r="${r + 2}">${FIELDS.map((f, i) => cell(colName(i) + (r + 2), t[f.id], 2)).join('')}</row>`
+      ).join('');
+      const cols = FIELDS.map((f, i) =>
+        `<col min="${i + 1}" max="${i + 1}" width="${COL_WIDTHS[f.id] || 20}" customWidth="1"/>`).join('');
+
+      const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+      const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+      const PNS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+      const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+
+      return makeZip([
+        { name: '[Content_Types].xml', text: X +
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+          '<Default Extension="xml" ContentType="application/xml"/>' +
+          '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+          '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+          '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+          '</Types>' },
+        { name: '_rels/.rels', text: X +
+          `<Relationships xmlns="${PNS}"><Relationship Id="rId1" Type="${RNS}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+        { name: 'xl/workbook.xml', text: X +
+          `<workbook xmlns="${NS}" xmlns:r="${RNS}"><sheets><sheet name="용어사전" sheetId="1" r:id="rId1"/></sheets></workbook>` },
+        { name: 'xl/_rels/workbook.xml.rels', text: X +
+          `<Relationships xmlns="${PNS}">` +
+          `<Relationship Id="rId1" Type="${RNS}/worksheet" Target="worksheets/sheet1.xml"/>` +
+          `<Relationship Id="rId2" Type="${RNS}/styles" Target="styles.xml"/></Relationships>` },
+        { name: 'xl/styles.xml', text: X +
+          `<styleSheet xmlns="${NS}">` +
+          '<fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts>' +
+          '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+          '<fill><patternFill patternType="solid"><fgColor rgb="FFDCE3EE"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+          '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' +
+          '<border><left style="thin"><color rgb="FFB0B7C3"/></left><right style="thin"><color rgb="FFB0B7C3"/></right>' +
+          '<top style="thin"><color rgb="FFB0B7C3"/></top><bottom style="thin"><color rgb="FFB0B7C3"/></bottom><diagonal/></border></borders>' +
+          '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+          '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+          '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>' +
+          '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+          '</styleSheet>' },
+        { name: 'xl/worksheets/sheet1.xml', text: X +
+          `<worksheet xmlns="${NS}" xmlns:r="${RNS}">` +
+          '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+          `<cols>${cols}</cols><sheetData>${header}${rows}</sheetData></worksheet>` }
+      ]);
+    }
+
+    async function exportData() {
+      if (terms.length === 0) { alert('내보낼 용어가 없습니다.'); return; }
+
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+      const fileName = `용어사전-${stamp}.xlsx`;
+
+      const sorted = [...terms].sort((a, b) => a.term.localeCompare(b.term, 'ko'));
+      const blob = buildXlsx(sorted);
+
+      // 휴대폰에서는 '공유' 창을 띄워 파일 앱 저장, 카카오톡 전송 등을 고를 수 있게 한다
+      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      if (isMobile && navigator.canShare) {
+        const file = new File([blob], fileName, { type: blob.type });
+        if (navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({ files: [file], title: fileName });
+            return;
+          } catch (err) {
+            if (err.name === 'AbortError') return;   // 사용자가 공유 창을 닫음
+          }
+        }
+      }
+
+      // PC: 일반 다운로드 (보통 '다운로드' 폴더에 저장됨)
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    // ───────── [가져오기] 엑셀 파일 읽기 ─────────
+    const byTag = (node, tag) => Array.from(node.getElementsByTagNameNS('*', tag));
+    const parseXml = s => new DOMParser().parseFromString(s, 'application/xml');
+
+    async function readXlsx(buf) {
+      const zip = readZip(buf);
+
+      // 첫 번째 시트 파일 위치 찾기
+      const wb = parseXml(await zip.text('xl/workbook.xml'));
+      const firstSheet = byTag(wb, 'sheet')[0];
+      const rid = firstSheet.getAttribute('r:id') ||
+        firstSheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+      const rels = parseXml(await zip.text('xl/_rels/workbook.xml.rels'));
+      const rel = byTag(rels, 'Relationship').find(r => r.getAttribute('Id') === rid);
+      let target = rel.getAttribute('Target');
+      target = target.startsWith('/') ? target.slice(1) : 'xl/' + target;
+
+      // 공유 문자열(엑셀이 글자를 따로 모아 두는 곳)
+      const shared = [];
+      if (zip.has('xl/sharedStrings.xml')) {
+        const ss = parseXml(await zip.text('xl/sharedStrings.xml'));
+        byTag(ss, 'si').forEach(si => {
+          shared.push(byTag(si, 't').filter(t => t.parentNode.localName !== 'rPh')
+            .map(t => t.textContent).join(''));
+        });
+      }
+
+      // 칸 값 읽기 → [[A1, B1, …], [A2, B2, …], …]
+      const sheet = parseXml(await zip.text(target));
+      const rows = [];
+      byTag(sheet, 'row').forEach(row => {
+        const vals = [];
+        let next = 0;
+        Array.from(row.children).filter(c => c.localName === 'c').forEach(c => {
+          const ref = c.getAttribute('r');
+          let col = next;
+          if (ref) {
+            const letters = ref.replace(/[0-9]/g, '');
+            col = 0;
+            for (const ch of letters) col = col * 26 + (ch.charCodeAt(0) - 64);
+            col -= 1;
+          }
+          next = col + 1;
+          const type = c.getAttribute('t');
+          const v = byTag(c, 'v')[0];
+          let val = '';
+          if (type === 's') val = shared[Number(v && v.textContent)] || '';
+          else if (type === 'inlineStr') val = byTag(c, 't').map(t => t.textContent).join('');
+          else if (v) val = v.textContent;
+          vals[col] = val;
+        });
+        rows.push(Array.from(vals, x => (x == null ? '' : String(x))));
+      });
+      return rows;
+    }
+
+    document.getElementById('importFile').addEventListener('change', async e => {
+      const file = e.target.files[0];
+      e.target.value = '';   // 같은 파일을 다시 고를 수 있도록 초기화
+      if (!file) return;
+
+      if (typeof DecompressionStream === 'undefined') {
+        alert('이 브라우저는 엑셀 가져오기를 지원하지 않습니다. 브라우저를 최신 버전으로 업데이트해 주세요.');
+        return;
+      }
+
+      let rows;
+      try {
+        rows = await readXlsx(await file.arrayBuffer());
+      } catch (err) {
+        console.log(err);
+        alert('엑셀(.xlsx) 파일을 읽지 못했습니다.\n예전 형식(.xls)이라면 엑셀에서 "다른 이름으로 저장" → "Excel 통합 문서(.xlsx)"로 저장한 뒤 다시 시도해 주세요.');
+        return;
+      }
+      importRows(rows);
+    });
+
+    function importRows(rows) {
+      // 머리글 줄(용어, 정의, 쓰인 곳, 작가, 비고)을 찾아 각 칸이 몇 번째 열인지 알아낸다
+      const norm = s => String(s || '').replace(/\s/g, '');
+      const headerIdx = rows.findIndex(r => r.some(v => norm(v) === '용어'));
+      if (headerIdx < 0) {
+        alert("첫 줄에 '용어', '정의', '쓰인 곳', '작가', '비고' 머리글이 있는 엑셀 파일이어야 합니다.");
+        return;
+      }
+      const header = rows[headerIdx].map(norm);
+      const colOf = {};
+      FIELDS.forEach(f => { colOf[f.id] = header.indexOf(norm(f.label)); });
+
+      const items = rows.slice(headerIdx + 1).map(r => {
+        const item = {};
+        FIELDS.forEach(f => {
+          item[f.id] = colOf[f.id] >= 0 ? String(r[colOf[f.id]] || '').trim().slice(0, f.max) : '';
+        });
+        return item;
+      }).filter(it => it.term);
+
+      if (items.length === 0) { alert('가져올 용어가 없습니다.'); return; }
+
+      if (!confirm(`엑셀의 용어 ${items.length}개를 가져옵니다.\n\n` +
+                   `· 앱에 없는 용어는 새로 추가합니다.\n` +
+                   `· 이름이 같은 용어는 엑셀 내용으로 바꿉니다.\n` +
+                   `· 엑셀에 없는 용어는 그대로 둡니다 (지우지 않음).\n\n계속할까요?`)) return;
+
+      let added = 0, changed = 0, same = 0;
+      const now = Date.now();
+      items.forEach((it, i) => {
+        const cur = terms.find(t => t.term === it.term);
+        if (!cur) {
+          terms.push(Object.assign({ id: `${now}-x${i}`, created: now, updated: now }, it));
+          added++;
+        } else if (FIELDS.some(f => (cur[f.id] || '') !== it[f.id])) {
+          Object.assign(cur, it, { updated: now });
+          changed++;
+        } else {
+          same++;
+        }
+      });
+
+      save();
+      render();
+      alert(`가져오기 완료\n\n새로 추가: ${added}개\n내용 변경: ${changed}개\n변경 없음: ${same}개`);
+    }
+
+    // ───────── 탭 2: 상세 · 입력 ─────────
+
+    function readForm() {
+      const data = {};
+      FIELDS.forEach(f => { data[f.id] = document.getElementById(f.id).value.trim().slice(0, f.max); });
+      return data;
+    }
+    function fillForm(t) {
+      FIELDS.forEach(f => { document.getElementById(f.id).value = t ? (t[f.id] || '') : ''; });
+      updateCounters();
+    }
+
+    // 글자 수 표시 (예: 12/400). 가득 차면 빨간색
+    function updateCounters() {
+      FIELDS.forEach(f => {
+        const len = document.getElementById(f.id).value.length;
+        const el = document.getElementById('cnt-' + f.id);
+        el.textContent = `${len}/${f.max}`;
+        el.className = 'counter' + (len >= f.max ? ' full' : '');
+      });
     }
 
     function setStatus(msg) {
@@ -98,65 +525,32 @@
       document.getElementById('btnDelete').disabled = !editingId;
     }
 
-    // ───────── [저장] 새 용어 추가 또는 수정 내용 저장 ─────────
+    // [저장] 새 용어 추가 또는 수정 내용 저장
     function saveTerm() {
-      const term = document.getElementById('term').value.trim();
-      const def  = document.getElementById('def').value.trim();
-      if (!term) { alert('용어를 입력하세요.'); return; }
+      const data = readForm();
+      if (!data.term) { alert('용어를 입력하세요.'); return; }
 
       // 같은 이름의 다른 용어가 이미 있는지 확인
-      const dup = terms.find(t => t.term === term && t.id !== editingId);
-      if (dup && !confirm(`'${term}'은(는) 이미 있습니다. 그래도 저장할까요?`)) return;
+      const dup = terms.find(t => t.term === data.term && t.id !== editingId);
+      if (dup && !confirm(`'${data.term}'은(는) 이미 있습니다. 그래도 저장할까요?`)) return;
 
       if (editingId) {
-        // 수정: 기존 항목의 내용을 바꾼다
         const t = terms.find(t => t.id === editingId);
-        t.term = term;
-        t.def = def;
-        t.updated = Date.now();
+        Object.assign(t, data, { updated: Date.now() });
         save(); render();
-        setStatus(`'${term}' 수정 내용을 저장했습니다.`);
+        setStatus(`'${data.term}' 수정 내용을 저장했습니다.`);
       } else {
-        // 새로 추가
         const now = Date.now();
-        const newItem = { id: String(now), term, def, created: now, updated: now };
+        const newItem = Object.assign({ id: String(now), created: now, updated: now }, data);
         terms.push(newItem);
         save();
         editingId = newItem.id;   // 저장 후 바로 이어서 고칠 수 있도록 수정 상태로 둔다
         render();
-        setStatus(`'${term}'을(를) 새로 저장했습니다. 계속 고친 뒤 [저장]하면 수정됩니다.`);
+        setStatus(`'${data.term}'을(를) 새로 저장했습니다. 계속 고친 뒤 [저장]하면 수정됩니다.`);
       }
     }
 
-    // ───────── [조회] 검색창에 적은 이름으로 찾아서 불러오기 ─────────
-    function findTerm() {
-      const q = document.getElementById('search').value.trim();
-      if (!q) { alert('조회할 용어를 맨 위 검색창에 입력하세요.'); return; }
-
-      // 이름이 정확히 같은 용어가 있으면 아래 입력칸으로 바로 불러온다
-      const exact = terms.find(t => t.term === q);
-      if (exact) { loadTerm(exact.id); return; }
-
-      // 정확히 같은 것이 없으면 비슷한 것들을 목록에 보여 준다
-      render();
-      const n = terms.filter(t => t.term.includes(q) || (t.def || '').includes(q)).length;
-      setStatus(n ? `'${q}'과(와) 정확히 같은 용어는 없고, 비슷한 항목 ${n}개를 아래에 표시했습니다.`
-                  : `'${q}'에 해당하는 용어가 없습니다.`);
-    }
-
-    // 목록의 카드를 누르거나 조회했을 때: 위 입력칸으로 불러온다
-    function loadTerm(id) {
-      const t = terms.find(t => t.id === id);
-      if (!t) return;
-      editingId = id;
-      document.getElementById('term').value = t.term;
-      document.getElementById('def').value = t.def || '';
-      render();
-      setStatus(`수정 중: '${t.term}' — 고친 뒤 [저장]을 누르세요.`);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    // ───────── [삭제] 지금 불러온 용어 지우기 ─────────
+    // [삭제] 지금 불러온 용어 지우기
     function deleteTerm() {
       if (!editingId) return;
       const t = terms.find(t => t.id === editingId);
@@ -167,39 +561,25 @@
       setStatus(`'${t.term}'을(를) 삭제했습니다.`);
     }
 
-    // ───────── [새로] 입력칸 비우고 새 용어 입력 상태로 ─────────
+    // [새로] 입력칸 비우고 새 용어 입력 상태로
     function clearForm() {
       editingId = null;
-      document.getElementById('term').value = '';
-      document.getElementById('def').value = '';
+      fillForm(null);
       render();
       setStatus('새 용어를 입력하고 [저장]을 누르세요.');
-      document.getElementById('term').focus();
     }
 
-    // ───────── 목록 그리기 ─────────
-    function render() {
-      const q = document.getElementById('search').value.trim();
-      const shown = terms
-        .filter(t => t.term.includes(q) || (t.def || '').includes(q))
-        .sort((a, b) => a.term.localeCompare(b.term, 'ko'));
+    // ───────── 이벤트 연결 ─────────
+    FIELDS.forEach(f => document.getElementById(f.id).addEventListener('input', updateCounters));
 
-      document.getElementById('count').textContent =
-        q ? `검색 결과 ${shown.length}개 / 전체 ${terms.length}개` : `전체 ${terms.length}개`;
-
-      document.getElementById('list').innerHTML = shown
-        .map(t => `<div class="card ${t.id === editingId ? 'selected' : ''}" onclick="loadTerm('${t.id}')">
-                     <b>${escapeHtml(t.term)}</b><p>${escapeHtml(t.def || '')}</p>
-                   </div>`)
-        .join('');
-    }
-
-    // 검색창에 글자를 칠 때마다 목록을 바로 걸러 준다
+    // 검색창에 글자를 칠 때마다 표를 바로 걸러 준다
     document.getElementById('search').addEventListener('input', render);
     // 검색창에서 Enter(폰 키보드의 '검색')를 누르면 [조회]와 같은 동작
     document.getElementById('search').addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); findTerm(); }
     });
+
+    updateCounters();
     render();
 
     // 서비스 워커 등록

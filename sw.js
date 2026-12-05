@@ -1,5 +1,5 @@
 // ① 캐시(보관함) 이름. 앱을 수정할 때마다 숫자를 올려야 함!
-const CACHE_NAME = 'glossary-v2';
+const CACHE_NAME = 'glossary-v4';
 
 // ② 폰에 보관해 둘 파일 목록
 const FILES = [
