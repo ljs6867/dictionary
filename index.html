@@ -1,0 +1,67 @@
+html
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>나의 용어사전</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1f2a44">
+  <!-- 아이폰용 설정 -->
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="용어사전">
+  <style>
+    body { font-family: sans-serif; max-width: 640px; margin: auto; padding: 16px; }
+    input, textarea, button { width: 100%; padding: 10px; margin: 4px 0; font-size: 16px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <h1>나의 용어사전</h1>
+
+  <input id="search" placeholder="검색…">
+
+  <input id="term" placeholder="용어">
+  <textarea id="def" placeholder="정의"></textarea>
+  <button onclick="addTerm()">추가</button>
+
+  <div id="list"></div>
+
+  <script>
+    // 저장된 용어 불러오기
+    let terms = JSON.parse(localStorage.getItem('terms') || '[]');
+
+    function save() { localStorage.setItem('terms', JSON.stringify(terms)); }
+
+    function addTerm() {
+      const term = document.getElementById('term').value.trim();
+      const def  = document.getElementById('def').value.trim();
+      if (!term) return;
+      terms.push({ term, def, created: Date.now() });
+      save(); render();
+      document.getElementById('term').value = '';
+      document.getElementById('def').value = '';
+    }
+
+    function render() {
+      const q = document.getElementById('search').value;
+      document.getElementById('list').innerHTML = terms
+        .filter(t => t.term.includes(q) || t.def.includes(q))
+        .sort((a, b) => a.term.localeCompare(b.term, 'ko'))
+        .map(t => `<div class="card"><b>${t.term}</b><p>${t.def}</p></div>`)
+        .join('');
+    }
+
+    document.getElementById('search').addEventListener('input', render);
+    render();
+
+    // 서비스 워커 등록
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js')
+        .then(() => console.log('서비스 워커 등록 완료'))
+        .catch(err => console.log('등록 실패:', err));
+    }
+</script>
+</body>
+</html>
