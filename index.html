@@ -1,4 +1,3 @@
-html
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -12,48 +11,195 @@ html
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="용어사전">
   <style>
-    body { font-family: sans-serif; max-width: 640px; margin: auto; padding: 16px; }
-    input, textarea, button { width: 100%; padding: 10px; margin: 4px 0; font-size: 16px; }
-    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 8px 0; }
+    body { font-family: sans-serif; max-width: 640px; margin: auto; padding: 16px; color: #222; }
+    h1 { font-size: 22px; }
+    input, textarea { width: 100%; box-sizing: border-box; padding: 10px; margin: 4px 0; font-size: 16px;
+                      border: 1px solid #ccc; border-radius: 6px; }
+    textarea { min-height: 100px; resize: vertical; }
+
+    /* 검색창(넓게) + [조회] 버튼(오른쪽) */
+    .searchbar { display: flex; gap: 6px; align-items: center; }
+    .searchbar input { flex: 1; margin: 0; }
+    #btnFind { flex: 0 0 auto; padding: 11px 18px; font-size: 15px; border: none; border-radius: 6px;
+               color: #fff; background: #4a6fa5; cursor: pointer; }
+
+    /* 저장·삭제·새로 버튼 3개를 한 줄에 나란히 */
+    .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0 4px; }
+    .buttons button { padding: 12px 0; font-size: 15px; border: none; border-radius: 6px; color: #fff; cursor: pointer; }
+    #btnSave   { background: #1f2a44; }
+    #btnDelete { background: #c0392b; }
+    #btnNew    { background: #888; }
+    #btnDelete:disabled { background: #e0b4ae; cursor: default; }
+
+    /* 지금 무엇을 하고 있는지 알려주는 안내줄 */
+    #status { font-size: 14px; color: #555; min-height: 20px; margin: 4px 0 12px; }
+    #status.editing { color: #1f2a44; font-weight: bold; }
+
+    hr { border: none; border-top: 1px solid #eee; margin: 16px 0; }
+    #count { font-size: 13px; color: #888; }
+
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 8px 0; cursor: pointer; }
+    .card:active { background: #f3f5f9; }
+    .card.selected { border: 2px solid #1f2a44; background: #f3f5f9; }
+    .card p { margin: 6px 0 0; white-space: pre-wrap; }
   </style>
 </head>
 <body>
   <h1>나의 용어사전</h1>
 
-  <input id="search" placeholder="검색…">
+  <!-- 검색 영역: 검색창 + [조회] 버튼 -->
+  <div class="searchbar">
+    <input id="search" placeholder="용어 또는 정의 검색…" enterkeyhint="search">
+    <button id="btnFind" onclick="findTerm()">조회</button>
+  </div>
 
+  <hr>
+
+  <!-- 입력 / 수정 영역 -->
   <input id="term" placeholder="용어">
   <textarea id="def" placeholder="정의"></textarea>
-  <button onclick="addTerm()">추가</button>
 
+  <div class="buttons">
+    <button id="btnSave"   onclick="saveTerm()">저장</button>
+    <button id="btnDelete" onclick="deleteTerm()" disabled>삭제</button>
+    <button id="btnNew"    onclick="clearForm()">새로</button>
+  </div>
+  <div id="status">새 용어를 입력하고 [저장]을 누르세요.</div>
+
+  <hr>
+
+  <!-- 목록 영역 -->
+  <div id="count"></div>
   <div id="list"></div>
 
   <script>
-    // 저장된 용어 불러오기
+    // ───────── 데이터 불러오기 ─────────
     let terms = JSON.parse(localStorage.getItem('terms') || '[]');
+
+    // 예전 버전에서 입력한 용어에는 번호(id)가 없으므로 붙여 준다
+    terms.forEach((t, i) => { if (!t.id) t.id = (t.created || Date.now()) + '-' + i; });
+    save();
+
+    // 지금 수정 중인 용어의 번호 (없으면 null = 새로 입력 중)
+    let editingId = null;
 
     function save() { localStorage.setItem('terms', JSON.stringify(terms)); }
 
-    function addTerm() {
-      const term = document.getElementById('term').value.trim();
-      const def  = document.getElementById('def').value.trim();
-      if (!term) return;
-      terms.push({ term, def, created: Date.now() });
-      save(); render();
-      document.getElementById('term').value = '';
-      document.getElementById('def').value = '';
+    // 화면에 글자를 안전하게 표시 (< > 같은 기호가 들어가도 깨지지 않게)
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
+    function setStatus(msg) {
+      const el = document.getElementById('status');
+      el.textContent = msg;
+      el.className = editingId ? 'editing' : '';
+      document.getElementById('btnDelete').disabled = !editingId;
+    }
+
+    // ───────── [저장] 새 용어 추가 또는 수정 내용 저장 ─────────
+    function saveTerm() {
+      const term = document.getElementById('term').value.trim();
+      const def  = document.getElementById('def').value.trim();
+      if (!term) { alert('용어를 입력하세요.'); return; }
+
+      // 같은 이름의 다른 용어가 이미 있는지 확인
+      const dup = terms.find(t => t.term === term && t.id !== editingId);
+      if (dup && !confirm(`'${term}'은(는) 이미 있습니다. 그래도 저장할까요?`)) return;
+
+      if (editingId) {
+        // 수정: 기존 항목의 내용을 바꾼다
+        const t = terms.find(t => t.id === editingId);
+        t.term = term;
+        t.def = def;
+        t.updated = Date.now();
+        save(); render();
+        setStatus(`'${term}' 수정 내용을 저장했습니다.`);
+      } else {
+        // 새로 추가
+        const now = Date.now();
+        const newItem = { id: String(now), term, def, created: now, updated: now };
+        terms.push(newItem);
+        save();
+        editingId = newItem.id;   // 저장 후 바로 이어서 고칠 수 있도록 수정 상태로 둔다
+        render();
+        setStatus(`'${term}'을(를) 새로 저장했습니다. 계속 고친 뒤 [저장]하면 수정됩니다.`);
+      }
+    }
+
+    // ───────── [조회] 검색창에 적은 이름으로 찾아서 불러오기 ─────────
+    function findTerm() {
+      const q = document.getElementById('search').value.trim();
+      if (!q) { alert('조회할 용어를 맨 위 검색창에 입력하세요.'); return; }
+
+      // 이름이 정확히 같은 용어가 있으면 아래 입력칸으로 바로 불러온다
+      const exact = terms.find(t => t.term === q);
+      if (exact) { loadTerm(exact.id); return; }
+
+      // 정확히 같은 것이 없으면 비슷한 것들을 목록에 보여 준다
+      render();
+      const n = terms.filter(t => t.term.includes(q) || (t.def || '').includes(q)).length;
+      setStatus(n ? `'${q}'과(와) 정확히 같은 용어는 없고, 비슷한 항목 ${n}개를 아래에 표시했습니다.`
+                  : `'${q}'에 해당하는 용어가 없습니다.`);
+    }
+
+    // 목록의 카드를 누르거나 조회했을 때: 위 입력칸으로 불러온다
+    function loadTerm(id) {
+      const t = terms.find(t => t.id === id);
+      if (!t) return;
+      editingId = id;
+      document.getElementById('term').value = t.term;
+      document.getElementById('def').value = t.def || '';
+      render();
+      setStatus(`수정 중: '${t.term}' — 고친 뒤 [저장]을 누르세요.`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // ───────── [삭제] 지금 불러온 용어 지우기 ─────────
+    function deleteTerm() {
+      if (!editingId) return;
+      const t = terms.find(t => t.id === editingId);
+      if (!confirm(`'${t.term}'을(를) 삭제할까요? 되돌릴 수 없습니다.`)) return;
+      terms = terms.filter(x => x.id !== editingId);
+      save();
+      clearForm();
+      setStatus(`'${t.term}'을(를) 삭제했습니다.`);
+    }
+
+    // ───────── [새로] 입력칸 비우고 새 용어 입력 상태로 ─────────
+    function clearForm() {
+      editingId = null;
+      document.getElementById('term').value = '';
+      document.getElementById('def').value = '';
+      render();
+      setStatus('새 용어를 입력하고 [저장]을 누르세요.');
+      document.getElementById('term').focus();
+    }
+
+    // ───────── 목록 그리기 ─────────
     function render() {
-      const q = document.getElementById('search').value;
-      document.getElementById('list').innerHTML = terms
-        .filter(t => t.term.includes(q) || t.def.includes(q))
-        .sort((a, b) => a.term.localeCompare(b.term, 'ko'))
-        .map(t => `<div class="card"><b>${t.term}</b><p>${t.def}</p></div>`)
+      const q = document.getElementById('search').value.trim();
+      const shown = terms
+        .filter(t => t.term.includes(q) || (t.def || '').includes(q))
+        .sort((a, b) => a.term.localeCompare(b.term, 'ko'));
+
+      document.getElementById('count').textContent =
+        q ? `검색 결과 ${shown.length}개 / 전체 ${terms.length}개` : `전체 ${terms.length}개`;
+
+      document.getElementById('list').innerHTML = shown
+        .map(t => `<div class="card ${t.id === editingId ? 'selected' : ''}" onclick="loadTerm('${t.id}')">
+                     <b>${escapeHtml(t.term)}</b><p>${escapeHtml(t.def || '')}</p>
+                   </div>`)
         .join('');
     }
 
+    // 검색창에 글자를 칠 때마다 목록을 바로 걸러 준다
     document.getElementById('search').addEventListener('input', render);
+    // 검색창에서 Enter(폰 키보드의 '검색')를 누르면 [조회]와 같은 동작
+    document.getElementById('search').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); findTerm(); }
+    });
     render();
 
     // 서비스 워커 등록
@@ -62,6 +208,6 @@ html
         .then(() => console.log('서비스 워커 등록 완료'))
         .catch(err => console.log('등록 실패:', err));
     }
-</script>
+  </script>
 </body>
 </html>
