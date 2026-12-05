@@ -14,11 +14,13 @@
 </head>
 <body>
   <h1>나의 용어사전</h1>
+  <div id="syncBar" class="syncbar"></div>
 
   <!-- 탭 메뉴 -->
   <div class="tabs">
     <button id="tabBtn-list" class="active" onclick="showTab('list')">용어 목록</button>
     <button id="tabBtn-edit" onclick="showTab('edit')">상세 · 입력</button>
+    <button id="tabBtn-account" class="small" onclick="showTab('account')">계정</button>
   </div>
 
   <!-- ═════════ 탭 1: 용어 목록 ═════════ -->
@@ -88,6 +90,45 @@
     <div id="status">새 용어를 입력하고 [저장]을 누르세요.</div>
   </section>
 
+  <!-- ═════════ 탭 3: 계정 (온라인 저장소 로그인) ═════════ -->
+  <section id="tab-account" class="tab">
+    <div id="acctOut">
+      <p class="help">로그인하면 용어가 온라인 저장소에 저장되어 PC와 휴대폰에서 같은 내용을 볼 수 있습니다.
+        로그인하지 않으면 지금처럼 이 기기에만 저장됩니다.</p>
+      <div class="field">
+        <div class="head"><b>이메일</b></div>
+        <input id="email" type="email" autocomplete="email" autocapitalize="off" placeholder="you@example.com">
+      </div>
+      <div class="field">
+        <div class="head"><b>비밀번호</b><span class="counter">6자 이상</span></div>
+        <input id="password" type="password" autocomplete="current-password">
+      </div>
+      <div class="buttons two">
+        <button id="btnLogin"  onclick="doSignIn()">로그인</button>
+        <button id="btnSignup" onclick="doSignUp()">회원가입</button>
+      </div>
+      <div id="acctMsg" class="msg"></div>
+      <p class="help small">처음이면 이메일·비밀번호를 정하고 [회원가입]을 누르세요. 확인 메일의 링크를 누르면 가입이 끝납니다.</p>
+    </div>
+
+    <div id="acctIn" style="display:none">
+      <div class="acct-card">
+        <div class="sub">로그인한 계정</div>
+        <b id="acctEmail"></b>
+        <div id="acctSync" class="sub"></div>
+      </div>
+      <div class="buttons two">
+        <button id="btnSync"   onclick="pull(true)">지금 동기화</button>
+        <button id="btnLogout" onclick="doSignOut()">로그아웃</button>
+      </div>
+      <div id="uploadBox" style="display:none">
+        <p class="help" id="uploadText"></p>
+        <button id="btnUpload" class="btn wide" onclick="uploadLocal()">이 기기 용어를 온라인 저장소로 올리기</button>
+      </div>
+      <div id="acctMsg2" class="msg"></div>
+    </div>
+  </section>
+
   <script>
     // ───────── 입력 칸 목록 (칸을 더 늘리고 싶으면 여기와 위 HTML에 추가) ─────────
     const FIELDS = [
@@ -98,20 +139,348 @@
       { id: 'note',   label: '비고',    max: 400 }
     ];
 
-    // ───────── 데이터 불러오기 ─────────
-    let terms = JSON.parse(localStorage.getItem('terms') || '[]');
+    // ═════════ 온라인 저장소(Supabase) 연결 ═════════
+    // 주소와 공개용 열쇠(publishable key). 공개되어도 되는 값이며,
+    // 실제 보호는 Supabase의 잠금 설정(Row Level Security)이 맡는다.
+    const SUPABASE_URL = 'https://amaqyhxdmuaoltbwrkbd.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_pHJ91t6RfsQUIPVcqflP_w_1s0OHVkg';
 
-    // 예전 버전에서 입력한 용어에는 번호(id)나 새 칸이 없으므로 채워 준다
-    terms.forEach((t, i) => {
-      if (!t.id) t.id = (t.created || Date.now()) + '-' + i;
-      FIELDS.forEach(f => { if (t[f.id] === undefined) t[f.id] = ''; });
-    });
-    save();
+    // 앱의 칸 이름 ↔ 데이터베이스의 칸 이름
+    const toRow = t => ({ id: t.id, term: t.term, def: t.def || '', used_in: t.usedIn || '',
+                          author: t.author || '', note: t.note || '' });
+    const fromRow = r => ({ id: r.id, term: r.term, def: r.def || '', usedIn: r.used_in || '',
+                            author: r.author || '', note: r.note || '',
+                            created: Date.parse(r.created_at) || 0, updated: Date.parse(r.updated_at) || 0 });
+
+    function loadJSON(key, fallback) {
+      try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+      catch { return fallback; }
+    }
+
+    // 로그인 정보 (이 기기에 보관)
+    let session = loadJSON('sb_session', null);
+    let lastSync = loadJSON('last_sync', null) ? new Date(loadJSON('last_sync', null)) : null;   // 마지막으로 온라인 저장소와 맞춘 시각
+    let syncError = '';         // 마지막 동기화 실패 이유
+    const isCloud = () => !!(session && session.user);
+
+    function setSession(s) {
+      session = s;
+      if (s) localStorage.setItem('sb_session', JSON.stringify(s));
+      else localStorage.removeItem('sb_session');
+    }
+    function makeSession(d) {
+      return {
+        access_token: d.access_token,
+        refresh_token: d.refresh_token,
+        expires_at: d.expires_at || Math.floor(Date.now() / 1000) + (Number(d.expires_in) || 3600),
+        user: { id: d.user.id, email: d.user.email }
+      };
+    }
+
+    // 새 용어 번호(UUID) 만들기
+    function newId() {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+        const r = Math.random() * 16 | 0;
+        return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+      });
+    }
+
+    // Supabase가 돌려주는 영어 오류를 알기 쉬운 한국어로
+    function friendlyError(data, status) {
+      const msg = (data && (data.error_description || data.msg || data.message || data.error)) || '';
+      const rules = [
+        [/Invalid login credentials/i, '이메일 또는 비밀번호가 맞지 않습니다.'],
+        [/Email not confirmed/i, '가입 확인 메일의 링크를 먼저 눌러 주세요. (메일이 안 보이면 스팸함도 확인)'],
+        [/already (been )?registered|already exists/i, '이미 가입된 이메일입니다. [로그인]을 눌러 주세요.'],
+        [/Password should be at least/i, '비밀번호는 6자 이상이어야 합니다.'],
+        [/weak|pwned/i, '비밀번호가 너무 쉽습니다. 더 길고 복잡하게 정해 주세요.'],
+        [/Signups not allowed|signup.*disabled/i, '새 가입이 막혀 있습니다. (Supabase 설정에서 가입 허용이 꺼져 있음)'],
+        [/rate limit|too many/i, '요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.'],
+        [/Unable to validate email|invalid.*email|email.*invalid/i, '이메일 형식이 올바르지 않습니다.']
+      ];
+      for (const [re, ko] of rules) if (re.test(msg)) return ko;
+      if (status >= 500) return '온라인 저장소가 응답하지 않습니다. 오래 쓰지 않아 일시 정지되었을 수 있습니다. Supabase 누리집에서 프로젝트를 다시 켜(Restore) 주세요.';
+      return `오류가 났습니다 (${status}) ${msg}`;
+    }
+
+    class ApiError extends Error {}
+    const OFFLINE_MSG = '인터넷에 연결되어 있지 않거나 온라인 저장소에 접속할 수 없습니다.';
+
+    // 로그인 유효 시간이 다 되어 가면 새로 받아 둔다
+    async function refreshSession() {
+      if (!session || !session.refresh_token) return false;
+      let res;
+      try {
+        res = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST',
+          headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: session.refresh_token })
+        });
+      } catch { throw new ApiError(OFFLINE_MSG); }
+      if (!res.ok) return false;
+      setSession(makeSession(await res.json()));
+      return true;
+    }
+    async function ensureFreshToken() {
+      if (session && session.expires_at * 1000 - Date.now() < 60 * 1000) {
+        if (!(await refreshSession())) { logoutLocally(); throw new ApiError('로그인이 만료되었습니다. 계정 탭에서 다시 로그인해 주세요.'); }
+      }
+    }
+
+    // Supabase에 요청 보내기 (공통)
+    async function sb(path, { method = 'GET', body, auth = true, prefer } = {}, retried = false) {
+      const headers = { apikey: SUPABASE_KEY };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      if (prefer) headers.Prefer = prefer;
+      if (auth) {
+        await ensureFreshToken();
+        if (!session) throw new ApiError('로그인이 필요합니다.');
+        headers.Authorization = 'Bearer ' + session.access_token;
+      }
+      let res;
+      try {
+        res = await fetch(SUPABASE_URL + path, {
+          method, headers, body: body !== undefined ? JSON.stringify(body) : undefined
+        });
+      } catch { throw new ApiError(OFFLINE_MSG); }
+
+      if (res.status === 401 && auth && !retried) {
+        if (await refreshSession()) return sb(path, { method, body, auth, prefer }, true);
+        logoutLocally();
+        throw new ApiError('로그인이 만료되었습니다. 계정 탭에서 다시 로그인해 주세요.');
+      }
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+      if (!res.ok) throw new ApiError(friendlyError(data, res.status));
+      return data;
+    }
+
+    // ───────── 용어 데이터: 어디에 저장하나 ─────────
+    // 로그인 전: 이 기기(localStorage 'terms')
+    // 로그인 후: 온라인 저장소 + 이 기기에 오프라인용 사본('terms_cloud_사용자번호')
+    function normalize(list) {
+      list.forEach((t, i) => {
+        if (!t.id) t.id = (t.created || Date.now()) + '-' + i;
+        FIELDS.forEach(f => { if (t[f.id] === undefined) t[f.id] = ''; });
+      });
+      return list;
+    }
+    const cacheKey = () => 'terms_cloud_' + session.user.id;
+    function loadLocalTerms() { return normalize(loadJSON('terms', [])); }
+    function loadTerms() { return isCloud() ? normalize(loadJSON(cacheKey(), [])) : loadLocalTerms(); }
+    function save() {
+      if (isCloud()) localStorage.setItem(cacheKey(), JSON.stringify(terms));
+      else localStorage.setItem('terms', JSON.stringify(terms));
+    }
+
+    let terms = loadTerms();
 
     // 지금 수정 중인 용어의 번호 (없으면 null = 새로 입력 중)
     let editingId = null;
 
-    function save() { localStorage.setItem('terms', JSON.stringify(terms)); }
+    // ───────── 온라인 저장소에서 전체 목록 받아오기 ─────────
+    let pulling = false;
+    async function pull(showResult = false) {
+      if (!isCloud() || pulling) return;
+      pulling = true;
+      updateSyncBar('동기화 중…');
+      try {
+        const all = [];
+        for (let offset = 0; ; offset += 1000) {
+          const page = await sb(`/rest/v1/terms?select=*&order=term.asc&limit=1000&offset=${offset}`);
+          all.push(...page);
+          if (page.length < 1000) break;
+        }
+        terms = all.map(fromRow);
+        save();
+        lastSync = new Date();
+        localStorage.setItem('last_sync', JSON.stringify(lastSync.getTime()));
+        syncError = '';
+        // 수정 중이던 용어가 다른 기기에서 지워졌으면 입력칸을 비운다
+        if (editingId && !terms.some(t => t.id === editingId)) clearForm();
+        render();
+        if (showResult) showAcctMsg(`동기화했습니다. 전체 ${terms.length}개`, 'ok');
+      } catch (e) {
+        syncError = e.message;
+        if (showResult) showAcctMsg(e.message, 'err');
+      } finally {
+        pulling = false;
+        updateSyncBar();
+        updateAccountUI();
+      }
+    }
+
+    // ───────── 화면 위쪽 저장 상태 표시줄 ─────────
+    function hhmm(d) { return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }); }
+    function updateSyncBar(working) {
+      const el = document.getElementById('syncBar');
+      if (!isCloud()) {
+        el.className = 'syncbar local';
+        el.innerHTML = '이 기기에만 저장 중 · <a href="#" onclick="showTab(\'account\');return false;">로그인하면 PC·폰 동기화</a>';
+      } else if (working) {
+        el.className = 'syncbar busy';
+        el.textContent = `온라인 저장소 · ${working}`;
+      } else if (syncError) {
+        el.className = 'syncbar warn';
+        el.textContent = `연결 안 됨 — 이 기기의 사본을 보여 주는 중` + (lastSync ? ` (마지막 동기화 ${hhmm(lastSync)})` : '');
+      } else {
+        el.className = 'syncbar cloud';
+        el.textContent = `온라인 연결됨 · ${session.user.email}` + (lastSync ? ` · ${hhmm(lastSync)}` : '');
+      }
+    }
+
+    // ───────── 계정 탭 ─────────
+    function showAcctMsg(msg, kind = '') {
+      ['acctMsg', 'acctMsg2'].forEach(id => {
+        const el = document.getElementById(id);
+        el.textContent = msg;
+        el.className = 'msg ' + kind;
+      });
+    }
+    function updateAccountUI() {
+      const inUI = document.getElementById('acctIn'), outUI = document.getElementById('acctOut');
+      inUI.style.display = isCloud() ? 'block' : 'none';
+      outUI.style.display = isCloud() ? 'none' : 'block';
+      document.getElementById('tabBtn-account').textContent = isCloud() ? '계정 ✓' : '계정';
+      if (!isCloud()) return;
+      document.getElementById('acctEmail').textContent = session.user.email;
+      document.getElementById('acctSync').textContent =
+        lastSync ? `마지막 동기화: ${lastSync.toLocaleString('ko-KR')}` : '아직 동기화하지 않았습니다.';
+      // 로그인 전에 이 기기에 저장해 둔 용어가 있으면 [올리기] 버튼을 보여 준다
+      const local = loadLocalTerms();
+      document.getElementById('uploadBox').style.display = local.length ? 'block' : 'none';
+      document.getElementById('uploadText').textContent =
+        `로그인 전에 이 기기에만 저장해 둔 용어가 ${local.length}개 있습니다. 온라인 저장소로 올리면 다른 기기에서도 볼 수 있습니다.`;
+    }
+    function setBusy(ids, busy) { ids.forEach(id => { const b = document.getElementById(id); if (b) b.disabled = busy; }); }
+
+    function readLogin() {
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      if (!email || !password) { showAcctMsg('이메일과 비밀번호를 입력하세요.', 'err'); return null; }
+      if (password.length < 6) { showAcctMsg('비밀번호는 6자 이상이어야 합니다.', 'err'); return null; }
+      return { email, password };
+    }
+
+    async function doSignIn() {
+      const cred = readLogin(); if (!cred) return;
+      setBusy(['btnLogin', 'btnSignup'], true);
+      showAcctMsg('로그인 중…');
+      try {
+        const d = await sb('/auth/v1/token?grant_type=password', { method: 'POST', body: cred, auth: false });
+        await afterLogin(makeSession(d));
+      } catch (e) { showAcctMsg(e.message, 'err'); }
+      finally { setBusy(['btnLogin', 'btnSignup'], false); }
+    }
+
+    async function doSignUp() {
+      const cred = readLogin(); if (!cred) return;
+      setBusy(['btnLogin', 'btnSignup'], true);
+      showAcctMsg('가입 중…');
+      try {
+        const back = encodeURIComponent(location.origin + location.pathname);
+        const d = await sb(`/auth/v1/signup?redirect_to=${back}`, { method: 'POST', body: cred, auth: false });
+        if (d && d.access_token) {
+          await afterLogin(makeSession(d));          // 메일 확인 없이 바로 가입된 경우
+        } else {
+          showAcctMsg(`${cred.email}로 가입 확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 여기서 [로그인]을 눌러 주세요. (메일이 안 보이면 스팸함 확인)`, 'ok');
+        }
+      } catch (e) { showAcctMsg(e.message, 'err'); }
+      finally { setBusy(['btnLogin', 'btnSignup'], false); }
+    }
+
+    async function afterLogin(s) {
+      setSession(s);
+      document.getElementById('password').value = '';
+      clearForm();
+      terms = loadTerms();
+      render();
+      updateAccountUI();
+      showAcctMsg('로그인했습니다.', 'ok');
+      await pull();
+      const local = loadLocalTerms();
+      if (local.length && confirm(`이 기기에만 저장해 둔 용어가 ${local.length}개 있습니다.\n온라인 저장소로 올릴까요?\n\n(나중에 계정 탭에서 올려도 됩니다)`)) {
+        await uploadLocal(true);
+      }
+    }
+
+    // 서버에 알리지 않고 이 기기에서만 로그아웃 처리
+    function logoutLocally() {
+      setSession(null);
+      lastSync = null; syncError = ''; localStorage.removeItem('last_sync');
+      terms = loadLocalTerms();
+      clearForm();
+      updateSyncBar();
+      updateAccountUI();
+    }
+    async function doSignOut() {
+      if (!confirm('로그아웃할까요?\n온라인 저장소의 용어는 그대로 남아 있고, 다시 로그인하면 볼 수 있습니다.')) return;
+      try { await sb('/auth/v1/logout', { method: 'POST' }); } catch { /* 오프라인이어도 로그아웃은 진행 */ }
+      logoutLocally();
+      showAcctMsg('로그아웃했습니다.', 'ok');
+    }
+
+    // 로그인 전에 이 기기에 저장해 둔 용어를 온라인 저장소로 올리기
+    async function uploadLocal(skipConfirm = false) {
+      const local = loadLocalTerms();
+      if (!local.length) return;
+      await pull();
+      if (syncError) { showAcctMsg(syncError, 'err'); return; }
+      const names = new Set(terms.map(t => t.term));
+      const toAdd = local.filter(t => !names.has(t.term));
+      const skipped = local.length - toAdd.length;
+      if (!skipConfirm && !confirm(`이 기기의 용어 ${local.length}개를 올립니다.\n` +
+          (skipped ? `이름이 같은 ${skipped}개는 온라인 쪽 내용을 그대로 둡니다.\n` : '') + '\n계속할까요?')) return;
+      setBusy(['btnUpload'], true);
+      showAcctMsg('올리는 중…');
+      try {
+        const now = new Date().toISOString();
+        const rows = toAdd.map(t => Object.assign(toRow(t), { id: newId(), updated_at: now }));
+        for (let i = 0; i < rows.length; i += 500) {
+          await sb('/rest/v1/terms', { method: 'POST', body: rows.slice(i, i + 500), prefer: 'return=minimal' });
+        }
+        // 올린 뒤에는 이 기기 저장분을 백업으로 옮겨 두고 비운다 (다시 묻지 않도록)
+        localStorage.setItem('terms_local_backup', JSON.stringify(local));
+        localStorage.removeItem('terms');
+        await pull();
+        showAcctMsg(`올리기 완료: ${toAdd.length}개 추가` + (skipped ? `, 이름이 같아 건너뜀 ${skipped}개` : ''), 'ok');
+      } catch (e) { showAcctMsg(e.message, 'err'); }
+      finally { setBusy(['btnUpload'], false); updateAccountUI(); }
+    }
+
+    // 메일의 가입 확인 링크를 눌러 앱으로 돌아왔을 때: 주소 뒤에 붙은 로그인 정보 처리
+    async function handleAuthRedirect() {
+      if (!location.hash || location.hash.length < 2) return;
+      const p = new URLSearchParams(location.hash.slice(1));
+      const clean = () => history.replaceState(null, '', location.pathname + location.search);
+      if (p.get('error_description') || p.get('error')) {
+        clean();
+        showTab('account');
+        showAcctMsg('링크 처리 중 문제가 생겼습니다: ' + (p.get('error_description') || p.get('error')).replace(/\+/g, ' ') +
+                    '\n링크가 만료되었으면 다시 [회원가입]이나 [로그인]을 해 주세요.', 'err');
+        return;
+      }
+      if (!p.get('access_token')) return;
+      clean();
+      try {
+        const res = await fetch(SUPABASE_URL + '/auth/v1/user', {
+          headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + p.get('access_token') }
+        });
+        if (!res.ok) throw new Error();
+        const user = await res.json();
+        showTab('account');
+        await afterLogin(makeSession({
+          access_token: p.get('access_token'), refresh_token: p.get('refresh_token'),
+          expires_at: Number(p.get('expires_at')) || 0, expires_in: p.get('expires_in'), user
+        }));
+        showAcctMsg('가입 확인이 끝나 로그인했습니다.', 'ok');
+      } catch {
+        showTab('account');
+        showAcctMsg('가입 확인은 되었습니다. 이메일과 비밀번호로 [로그인]해 주세요.', 'ok');
+      }
+    }
 
     // 화면에 글자를 안전하게 표시 (< > 같은 기호가 들어가도 깨지지 않게)
     function escapeHtml(s) {
@@ -121,11 +490,12 @@
 
     // ───────── 탭 전환 ─────────
     function showTab(name) {
-      ['list', 'edit'].forEach(n => {
+      ['list', 'edit', 'account'].forEach(n => {
         document.getElementById('tab-' + n).classList.toggle('active', n === name);
         document.getElementById('tabBtn-' + n).classList.toggle('active', n === name);
       });
       if (name === 'list') render();
+      if (name === 'account') updateAccountUI();
       window.scrollTo({ top: 0 });
     }
 
@@ -476,23 +846,52 @@
                    `· 이름이 같은 용어는 엑셀 내용으로 바꿉니다.\n` +
                    `· 엑셀에 없는 용어는 그대로 둡니다 (지우지 않음).\n\n계속할까요?`)) return;
 
+      applyImport(items);
+    }
+
+    async function applyImport(items) {
       let added = 0, changed = 0, same = 0;
       const now = Date.now();
+      const rows = [];      // 온라인 저장소로 보낼 것
+      const seen = new Map();
       items.forEach((it, i) => {
-        const cur = terms.find(t => t.term === it.term);
+        const cur = terms.find(t => t.term === it.term) || seen.get(it.term);
         if (!cur) {
-          terms.push(Object.assign({ id: `${now}-x${i}`, created: now, updated: now }, it));
+          const item = Object.assign({ id: isCloud() ? newId() : `${now}-x${i}`, created: now, updated: now }, it);
+          seen.set(it.term, item);
+          rows.push(item);
           added++;
         } else if (FIELDS.some(f => (cur[f.id] || '') !== it[f.id])) {
-          Object.assign(cur, it, { updated: now });
-          changed++;
+          const item = Object.assign({}, cur, it, { updated: now });
+          seen.set(it.term, item);
+          const k = rows.findIndex(r => r.id === item.id);
+          if (k >= 0) rows[k] = item; else rows.push(item);
+          if (terms.includes(cur)) changed++;
         } else {
           same++;
         }
       });
 
-      save();
-      render();
+      if (isCloud()) {
+        // 온라인 저장소: 같은 번호는 고치고 새 번호는 추가 (한 번에 500개씩)
+        if (!navigator.onLine) { alert(OFFLINE_MSG + '\n인터넷에 연결한 뒤 다시 가져와 주세요.'); return; }
+        try {
+          const iso = new Date(now).toISOString();
+          const body = rows.map(t => Object.assign(toRow(t), { updated_at: iso }));
+          for (let i = 0; i < body.length; i += 500) {
+            await sb('/rest/v1/terms', { method: 'POST', body: body.slice(i, i + 500),
+                                         prefer: 'resolution=merge-duplicates,return=minimal' });
+          }
+        } catch (e) { alert('가져오기에 실패했습니다.\n' + e.message); await pull(); return; }
+        await pull();
+      } else {
+        rows.forEach(r => {
+          const k = terms.findIndex(t => t.id === r.id);
+          if (k >= 0) terms[k] = r; else terms.push(r);
+        });
+        save();
+        render();
+      }
       alert(`가져오기 완료\n\n새로 추가: ${added}개\n내용 변경: ${changed}개\n변경 없음: ${same}개`);
     }
 
@@ -526,7 +925,7 @@
     }
 
     // [저장] 새 용어 추가 또는 수정 내용 저장
-    function saveTerm() {
+    async function saveTerm() {
       const data = readForm();
       if (!data.term) { alert('용어를 입력하세요.'); return; }
 
@@ -534,28 +933,80 @@
       const dup = terms.find(t => t.term === data.term && t.id !== editingId);
       if (dup && !confirm(`'${data.term}'은(는) 이미 있습니다. 그래도 저장할까요?`)) return;
 
-      if (editingId) {
-        const t = terms.find(t => t.id === editingId);
-        Object.assign(t, data, { updated: Date.now() });
-        save(); render();
-        setStatus(`'${data.term}' 수정 내용을 저장했습니다.`);
-      } else {
-        const now = Date.now();
-        const newItem = Object.assign({ id: String(now), created: now, updated: now }, data);
-        terms.push(newItem);
-        save();
-        editingId = newItem.id;   // 저장 후 바로 이어서 고칠 수 있도록 수정 상태로 둔다
-        render();
-        setStatus(`'${data.term}'을(를) 새로 저장했습니다. 계속 고친 뒤 [저장]하면 수정됩니다.`);
+      if (!isCloud()) {
+        // ── 이 기기에만 저장 ──
+        if (editingId) {
+          const t = terms.find(t => t.id === editingId);
+          Object.assign(t, data, { updated: Date.now() });
+          save(); render();
+          setStatus(`'${data.term}' 수정 내용을 저장했습니다.`);
+        } else {
+          const now = Date.now();
+          const newItem = Object.assign({ id: String(now), created: now, updated: now }, data);
+          terms.push(newItem);
+          save();
+          editingId = newItem.id;   // 저장 후 바로 이어서 고칠 수 있도록 수정 상태로 둔다
+          render();
+          setStatus(`'${data.term}'을(를) 새로 저장했습니다. 계속 고친 뒤 [저장]하면 수정됩니다.`);
+        }
+        return;
+      }
+
+      // ── 온라인 저장소에 저장 ──
+      setBusy(['btnSave', 'btnDelete', 'btnNew'], true);
+      setStatus('온라인 저장소에 저장하는 중…');
+      try {
+        if (editingId) {
+          const row = toRow(data); delete row.id;
+          row.updated_at = new Date().toISOString();
+          const res = await sb(`/rest/v1/terms?id=eq.${encodeURIComponent(editingId)}`,
+                               { method: 'PATCH', body: row, prefer: 'return=representation' });
+          if (!res || !res.length) {
+            await pull();
+            alert('이 용어는 다른 기기에서 삭제된 것 같습니다. 목록을 새로 받아왔습니다.');
+            return;
+          }
+          const k = terms.findIndex(t => t.id === editingId);
+          terms[k] = fromRow(res[0]);
+          save(); render();
+          setStatus(`'${data.term}' 수정 내용을 저장했습니다.`);
+        } else {
+          const res = await sb('/rest/v1/terms', { method: 'POST', body: toRow(Object.assign({ id: newId() }, data)),
+                                                   prefer: 'return=representation' });
+          const item = fromRow(res[0]);
+          terms.push(item);
+          save();
+          editingId = item.id;
+          render();
+          setStatus(`'${data.term}'을(를) 새로 저장했습니다. 계속 고친 뒤 [저장]하면 수정됩니다.`);
+        }
+        lastSync = new Date(); syncError = ''; updateSyncBar();
+      } catch (e) {
+        setStatus('저장하지 못했습니다.');
+        alert('저장하지 못했습니다.\n' + e.message);
+      } finally {
+        setBusy(['btnSave', 'btnNew'], false);
+        document.getElementById('btnDelete').disabled = !editingId;
       }
     }
 
     // [삭제] 지금 불러온 용어 지우기
-    function deleteTerm() {
+    async function deleteTerm() {
       if (!editingId) return;
       const t = terms.find(t => t.id === editingId);
       if (!confirm(`'${t.term}'을(를) 삭제할까요? 되돌릴 수 없습니다.`)) return;
-      terms = terms.filter(x => x.id !== editingId);
+      if (isCloud()) {
+        setBusy(['btnSave', 'btnDelete', 'btnNew'], true);
+        try {
+          await sb(`/rest/v1/terms?id=eq.${encodeURIComponent(editingId)}`, { method: 'DELETE' });
+        } catch (e) {
+          alert('삭제하지 못했습니다.\n' + e.message);
+          setBusy(['btnSave', 'btnDelete', 'btnNew'], false);
+          return;
+        }
+        setBusy(['btnSave', 'btnNew'], false);
+      }
+      terms = terms.filter(x => x.id !== t.id);
       save();
       clearForm();
       setStatus(`'${t.term}'을(를) 삭제했습니다.`);
@@ -581,6 +1032,15 @@
 
     updateCounters();
     render();
+    updateSyncBar();
+    updateAccountUI();
+    handleAuthRedirect().then(() => pull());
+
+    // 앱으로 다시 돌아오거나 인터넷이 다시 연결되면 최신 목록을 받아온다
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && (!lastSync || Date.now() - lastSync > 30 * 1000)) pull();
+    });
+    window.addEventListener('online', () => pull());
 
     // 서비스 워커 등록
     if ('serviceWorker' in navigator) {
