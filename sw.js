@@ -1,5 +1,5 @@
 // ① 캐시(보관함) 이름. 앱을 수정할 때마다 숫자를 올려야 함!
-const CACHE_NAME = 'glossary-v10';
+const CACHE_NAME = 'glossary-v11';
 
 // ② 폰에 보관해 둘 파일 목록
 const FILES = [
@@ -7,6 +7,7 @@ const FILES = [
   './index.html',
   './style.css',
   './manifest.json',
+  './icon.png',
   './icon-192.png',
   './icon-512.png'
 ];
@@ -14,7 +15,7 @@ const FILES = [
 // ③ 설치 단계: 위 파일들을 보관함에 저장
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(FILES))
+    caches.open(CACHE_NAME).then(cache => cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))
   );
   self.skipWaiting();
 });
